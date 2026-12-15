@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rotateAgentEventLifecycleGeneration } from "../../../infra/agent-events.js";
 import { rotateAgentRunRegistryLifecycleGeneration } from "../../../infra/agent-run-registry.js";
@@ -76,6 +77,38 @@ it("keeps the delegated worker pending until its command wake settles", async ()
     await expect(result).resolves.toMatchObject({ status: "ok" });
   } finally {
     settleNotifyOnExit(command);
+  }
+});
+
+it("does not finish an independent worker when the first command wakes it and it yields again", async () => {
+  owner.request.workerRequester = createOperationalRunInstanceRef("coordinator");
+  const first = createProcessSessionFixture({ id: "first-command" });
+  const second = createProcessSessionFixture({ id: "second-command" });
+  for (const command of [first, second]) {
+    command.notifySessionTarget = { sessionKey: "B", sessionId: "worker", generation: "worker" };
+    await markProcessAwaitedByYield(command, "first");
+  }
+  try {
+    expect(await owner.settle("first", yielded)).toEqual({ kind: "yielded" });
+    owner.finishExecution("first");
+    let returned = false;
+    const result = owner.take().then((reply) => {
+      returned = true;
+      return reply;
+    });
+    beginNotifyOnExit(first);
+    await markProcessAwaitedByYield(second, "resumed");
+    markExitNoticeAdopted(first);
+    settleNotifyOnExit(first);
+    await nextTurn();
+    expect(returned).toBe(false);
+    beginNotifyOnExit(second);
+    markExitNoticeAdopted(second);
+    settleNotifyOnExit(second);
+    await expect(result).resolves.toMatchObject({ status: "ok" });
+  } finally {
+    settleNotifyOnExit(first);
+    settleNotifyOnExit(second);
   }
 });
 

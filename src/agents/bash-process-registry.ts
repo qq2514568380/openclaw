@@ -268,16 +268,23 @@ function queueProcessChange(session: ProcessSession) {
   );
 }
 
-export function waitForExecYieldWake(runId: string, sessionKey: string) {
+export function waitForExecYieldWake(
+  runId: string,
+  sessionKey: string,
+  waitFor: "first" | "all" = "first",
+) {
   const sessions = yieldWaiters.get(runId);
   if (!sessions || !Array.from(sessions.values()).every((target) => target === sessionKey)) {
     return undefined;
   }
   const wake = createDeferredCore<boolean>();
   let pending = sessions.size;
+  let allAdopted = true;
   const settled = (adopted: boolean) => {
-    if (adopted || --pending === 0) {
-      wake.resolve(adopted);
+    allAdopted &&= adopted;
+    pending -= 1;
+    if (pending === 0 || (adopted && waitFor === "first")) {
+      wake.resolve(waitFor === "all" ? allAdopted : adopted);
     }
   };
   for (const session of sessions.keys()) {
