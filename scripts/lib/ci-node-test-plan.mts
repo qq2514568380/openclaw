@@ -1189,9 +1189,12 @@ function estimateCompactGroupSeconds(
   );
 }
 
+type CompactStripeTimingCache = Map<Readonly<Record<string, number>>, Map<string, number>>;
+
 function estimateCompactStripeSeconds(
   group: NodeTestShardGroup,
   runnerBackend: string | undefined,
+  stripeTimingCache: CompactStripeTimingCache,
 ): number {
   if (isParallelToolingGroup(group) && group.includePatterns) {
     return estimateParallelToolingSeconds(group, group.includePatterns, runnerBackend);
@@ -1209,17 +1212,26 @@ function estimateCompactStripeSeconds(
     if (exact !== undefined) {
       return exact;
     }
+    const cacheKey = group.timing_key;
+    const cached = stripeTimingCache.get(timings);
+    const previous = cached?.get(cacheKey);
+    if (previous !== undefined) {
+      return previous;
+    }
     const membership = group.timing_key.slice(group.timing_key.lastIndexOf("#include-"));
-    return Math.max(
-      0,
-      ...Object.entries(timings)
-        .filter(
-          ([key]) =>
-            key.endsWith(membership) &&
-            parseCompactSplitTimingKey(key)?.selectorKey === split.selectorKey,
-        )
-        .map(([, seconds]) => seconds),
-    );
+    let seconds = 0;
+    for (const key of Object.keys(timings)) {
+      if (
+        key.endsWith(membership) &&
+        parseCompactSplitTimingKey(key)?.selectorKey === split.selectorKey
+      ) {
+        seconds = Math.max(seconds, timings[key]!);
+      }
+    }
+    const observations = cached ?? new Map<string, number>();
+    observations.set(cacheKey, seconds);
+    stripeTimingCache.set(timings, observations);
+    return seconds;
   }
   if (
     runnerBackend === "github" ||
@@ -3429,6 +3441,7 @@ function storageModuleWorkFloor(
 }
 
 type CompactGroupSplitOptions = {
+  stripeTimingCache: CompactStripeTimingCache;
   observedSeconds?: number;
   observedRetrySeconds?: number;
   runtimePartition?: ReturnType<typeof partitionRuntimeTestFiles>;
@@ -3449,6 +3462,7 @@ function splitOversizedCompactGroup(
   group: NodeTestShardGroup,
   runnerBackend: string | undefined,
   {
+    stripeTimingCache,
     observedSeconds = 0,
     observedRetrySeconds = 0,
     runtimePartition,
@@ -3460,7 +3474,7 @@ function splitOversizedCompactGroup(
     hostedMain = false,
     fullInventory = false,
     hostedTimeScale = 1,
-  }: CompactGroupSplitOptions = {},
+  }: CompactGroupSplitOptions,
 ): PlannedCompactGroup[] {
   const usesHostedSplits = usesExpandedRunnerProfile(runnerBackend);
   const priceRetry = runnerBackend === "hybrid" && hostedTimeScale > 1;
@@ -3500,7 +3514,7 @@ function splitOversizedCompactGroup(
         observedSeconds > 0
           ? runnerBackend === "github"
             ? observedSeconds
-            : estimateCompactStripeSeconds(group, "github") ||
+            : estimateCompactStripeSeconds(group, "github", stripeTimingCache) ||
               observedSeconds * COMPACT_GITHUB_GROUP_SECONDS_SCALE
           : 0,
       )
@@ -3957,7 +3971,7 @@ function splitOversizedCompactGroup(
     };
     const retrySeconds = priceRetry
       ? Math.max(
-          estimateCompactStripeSeconds(child, "github"),
+          estimateCompactStripeSeconds(child, "github", stripeTimingCache),
           projectSeconds("github", hostedProfileSeconds, completeHostedSeconds),
           parallelCommands ? commandFileSecondsFloor(patterns, "github") : 0,
           legacyCommandTimingKeys[index]
@@ -3967,11 +3981,12 @@ function splitOversizedCompactGroup(
             ? estimateCompactStripeSeconds(
                 { ...group, timing_key: previousWorkerTimingKeys[index] },
                 "github",
+                stripeTimingCache,
               )
             : 0,
         )
       : 0;
-    const measuredChild = estimateCompactStripeSeconds(child, runnerBackend);
+    const measuredChild = estimateCompactStripeSeconds(child, runnerBackend, stripeTimingCache);
     const fileWorkFloor = storageModuleWorkFloor(child, runnerBackend);
     const childFloor = Math.max(measuredChild, fileWorkFloor);
     if (childFloor > 0) {
@@ -3989,7 +4004,12 @@ function splitOversizedCompactGroup(
         return splitOversizedCompactGroup(
           { ...child, env: { ...child.env, ...PINNED_COMPACT_GROUP_ENV } },
           runnerBackend,
-          { observedSeconds: childFloor, observedRetrySeconds: retrySeconds, hostedTimeScale },
+          {
+            stripeTimingCache,
+            observedSeconds: childFloor,
+            observedRetrySeconds: retrySeconds,
+            hostedTimeScale,
+          },
         );
       }
       if (measuredChild > 0) {
@@ -4014,6 +4034,7 @@ function splitOversizedCompactGroup(
             ? estimateCompactStripeSeconds(
                 { ...group, timing_key: previousWorkerTimingKeys[index] },
                 runnerBackend,
+                stripeTimingCache,
               )
             : 0,
         ),
@@ -4741,6 +4762,7 @@ function createCompactNodeTestShardBundles(
   );
   const groupsByRunner = new Map<string, [NodeTestShardGroup, ...NodeTestShardGroup[]]>();
   const plannedGroupPrices = new Map<string, CompactGroupPrice>();
+  const stripeTimingCache: CompactStripeTimingCache = new Map();
   const selectedToolingTimings =
     selectedToolingFiles && (isBlacksmithProfile || options.runnerBackend === "hybrid")
       ? readToolingFileTimings("blacksmith")
@@ -4784,6 +4806,7 @@ function createCompactNodeTestShardBundles(
       runtimePartition !== undefined ||
       (group.pretestBuildMode !== undefined && group.includePatterns === undefined)
         ? splitOversizedCompactGroup(group, options.runnerBackend, {
+            stripeTimingCache,
             runtimePartition,
             splitHostedToolingTails,
             hostedToolingTailBudgets,
@@ -4951,7 +4974,7 @@ function createCompactNodeTestShardBundles(
       const planned = plannedGroupPrices.get(compactGroupTimingKey(group));
       const seconds = Math.max(
         planned?.seconds ?? 0,
-        estimateCompactStripeSeconds(group, options.runnerBackend),
+        estimateCompactStripeSeconds(group, options.runnerBackend, stripeTimingCache),
         storageModuleWorkFloor(group, options.runnerBackend),
       );
       facts = {
@@ -4974,7 +4997,7 @@ function createCompactNodeTestShardBundles(
           ? {
               retrySeconds: Math.max(
                 planned?.retrySeconds ?? estimateCompactGroupSeconds(group, "github"),
-                estimateCompactStripeSeconds(group, "github"),
+                estimateCompactStripeSeconds(group, "github", stripeTimingCache),
               ),
             }
           : {}),
