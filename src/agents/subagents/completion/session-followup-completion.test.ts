@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rotateAgentEventLifecycleGeneration } from "../../../infra/agent-events.js";
 import { rotateAgentRunRegistryLifecycleGeneration } from "../../../infra/agent-run-registry.js";
+import { createOperationalRunInstanceRef } from "../../admitted-run-context.js";
+import {
+  markProcessAwaitedByYield,
+  beginNotifyOnExit,
+  markExitNoticeAdopted,
+  settleNotifyOnExit,
+} from "../../bash-process-registry.js";
+import { createProcessSessionFixture } from "../../bash-process-registry.test-helpers.js";
 import type { SubagentRunRecord } from "../registry/subagent-registry.types.js";
 import { copySubagentRunRuntimeOwner as copyOwner } from "../registry/subagent-run-generation.js";
 import { transferFollowupCohort } from "./session-followup-cohort.js";
@@ -46,6 +54,30 @@ afterEach(() => {
 });
 
 const yielded = { status: "ok", yielded: true, terminalReply: { disposition: "empty" } } as const;
+
+it("keeps the delegated worker pending until its command wake settles", async () => {
+  owner.request.workerRequester = createOperationalRunInstanceRef("coordinator");
+  const command = createProcessSessionFixture({ id: "worker-command" });
+  command.notifySessionTarget = { sessionKey: "B", sessionId: "worker", generation: "worker" };
+  await markProcessAwaitedByYield(command, "first");
+  beginNotifyOnExit(command);
+  try {
+    expect(await owner.settle("first", yielded)).toEqual({ kind: "yielded" });
+    owner.finishExecution("first");
+    let returned = false;
+    const result = owner.take().then((reply) => {
+      returned = true;
+      return reply;
+    });
+    await Promise.resolve();
+    expect(returned).toBe(false);
+    markExitNoticeAdopted(command);
+    settleNotifyOnExit(command);
+    await expect(result).resolves.toMatchObject({ status: "ok" });
+  } finally {
+    settleNotifyOnExit(command);
+  }
+});
 
 async function yieldCohort(requesterTurnRunId = "first", rearmGeneration = 1, finish = true) {
   const entry: SubagentRunRecord = {
