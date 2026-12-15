@@ -341,7 +341,7 @@ describe("memory-core plugin runtime registration", () => {
     ]);
   });
 
-  it.each(["full", "memory-backend"] as const)(
+  it.each(["full", "discovery", "memory-backend"] as const)(
     "keeps Knowledge workspace features separate from a passive provider (%s)",
     (registrationMode) => {
       const registerMemoryCapability = vi.fn<OpenClawPluginApi["registerMemoryCapability"]>();
@@ -366,6 +366,13 @@ describe("memory-core plugin runtime registration", () => {
         expect(registerGatewayMethod).not.toHaveBeenCalled();
         expect(registerService).not.toHaveBeenCalled();
         expect(registerCli).not.toHaveBeenCalled();
+        return;
+      }
+      if (registrationMode === "discovery") {
+        expect(registerMemoryCapability).not.toHaveBeenCalled();
+        expect(registerGatewayMethod).not.toHaveBeenCalled();
+        expect(registerService).not.toHaveBeenCalled();
+        expect(registerCli).toHaveBeenCalledOnce();
         return;
       }
       expect(registerGatewayMethod.mock.calls.map(([name]) => name).toSorted()).toEqual([

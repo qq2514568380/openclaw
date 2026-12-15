@@ -304,11 +304,15 @@ export default definePluginEntry({
       api.registerMemoryCapability({ runtime: createLazyMemoryRuntime(host) });
       return;
     }
+    const ownsMemory = normalizePluginsConfig(api.config.plugins).slots.memory === api.id;
+    registerMemoryCoreCli(api, host);
+    if (!ownsMemory && api.registrationMode === "discovery") {
+      return;
+    }
     configureMemoryCoreState(openKeyedStore);
     registerSessionBackfillGatewayMethods(api);
-    registerMemoryCoreCli(api, host);
     registerStandingIntents(api);
-    if (normalizePluginsConfig(api.config.plugins).slots.memory !== api.id) {
+    if (!ownsMemory) {
       return;
     }
     const memoryRuntime = createLazyMemoryRuntime(host);

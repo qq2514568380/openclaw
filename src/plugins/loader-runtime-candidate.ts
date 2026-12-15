@@ -583,11 +583,7 @@ export function* loadRuntimePluginCandidate(params: {
     let addPassiveProvider = false;
     if (registrationPlan.runRuntimeCapabilityPolicy) {
       const memoryDecision = memoryDecisionFor(record.kind);
-      if (
-        asBackend &&
-        (!memoryDecision.enabled ||
-          (memoryDecision.workspaceFeatures && registrationPlan.mode === "discovery"))
-      ) {
+      if (!memoryDecision.enabled && asBackend) {
         registrationPlan = memoryBackendPlan();
         record.memoryBackend = true;
       } else if (!memoryDecision.enabled) {

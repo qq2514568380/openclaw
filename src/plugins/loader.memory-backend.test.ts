@@ -138,9 +138,10 @@ it.each([true, false])(
         if (api.registrationMode === "memory-backend") {
           api.registerMemoryCapability({ providerRuntime: { open: async () => ({ provider: null }) } });
         }
+        api.registerCli(() => {}, { commands: [api.registrationMode] });
+        if (api.registrationMode === "discovery") return;
         api.registerService({ id: api.registrationMode, start() {} });
         api.on("agent_end", () => {});
-        api.registerCli(() => {}, { commands: ["memory"] });
         api.registerGatewayMethod("memory.fixture", () => {});
       `,
     });
@@ -166,7 +167,9 @@ it.each([true, false])(
     expect(registry.memoryCapabilities).toEqual([]);
     expect(registry.services.map(({ service }) => service.id)).toEqual(activate ? ["full"] : []);
     expect(registry.typedHooks).toHaveLength(activate ? 1 : 0);
-    expect(registry.cliRegistrars).toHaveLength(activate ? 1 : 0);
+    expect(registry.cliRegistrars.flatMap((entry) => entry.commands)).toEqual([
+      activate ? "full" : "discovery",
+    ]);
     expect(Object.keys(registry.gatewayHandlers)).toEqual(activate ? ["memory.fixture"] : []);
   },
 );
