@@ -408,18 +408,13 @@ export const resolveEffectiveEnableState = (
 
 export function resolveMemorySlotDecision(params: {
   origin?: string;
-  asBackend?: boolean;
   id: string;
   kind?: string | string[];
   slot: string | null | undefined;
   selectedId: string | null;
-}): { enabled: boolean; reason?: string; selected?: boolean } {
-  if (
-    !params.asBackend &&
-    params.origin &&
-    providesWorkspaceMemoryFeatures(params.origin, params.id, params.slot)
-  ) {
-    return { enabled: true };
+}): { enabled: boolean; reason?: string; selected?: boolean; workspaceFeatures?: boolean } {
+  if (params.origin && providesWorkspaceMemoryFeatures(params.origin, params.id, params.slot)) {
+    return { enabled: true, workspaceFeatures: true };
   }
   return resolveMemorySlotDecisionShared(params);
 }

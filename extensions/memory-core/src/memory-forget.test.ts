@@ -568,6 +568,37 @@ describe("memory forget", () => {
     },
   );
 
+  it.each(["forget", "rollback"])(
+    "protects handwritten Markdown after forgetting the last import, then %s",
+    async (operation) => {
+      const options = { agentId: "main", workspaceDir: h.workspaceDir, timezone: "UTC" };
+      for (const id of ["first", "last"]) {
+        await seedMemoryForgetSession(id);
+        await h.append(id, {
+          role: "user",
+          content: `My ${id} meeting is Thursday.`,
+          timestamp: Date.parse(id === "first" ? "2026-08-26T12:00:00Z" : "2026-08-26T13:00:00Z"),
+          __openclaw: { senderIsOwner: true },
+        });
+      }
+      const file = h.path("memory", "session-backfill", "main", "2026-08-26.md");
+      const authored = "    keep this example\r\n\nAnother note without a final newline";
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, authored);
+      expect((await runSessionBackfill({ ...options, apply: true })).stagedEntries).toBe(2);
+      await forget("last");
+      expect(await readText(file)).toContain("My first meeting");
+      if (operation === "forget") {
+        await forget("first");
+      } else {
+        expect(
+          (await runSessionBackfill({ ...options, rollback: true })).rollback?.removedStagedEntries,
+        ).toBe(1);
+      }
+      expect(await readText(file)).toBe(authored);
+    },
+  );
+
   it.each(["rollback", "forget"])(
     "preserves existing indented Markdown on %s",
     async (operation) => {

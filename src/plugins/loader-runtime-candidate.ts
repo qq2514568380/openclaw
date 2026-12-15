@@ -273,7 +273,6 @@ export function* loadRuntimePluginCandidate(params: {
       id: record.id,
       slot: memorySlot,
       kind,
-      asBackend,
       selectedId: state.selectedMemoryPluginId,
     });
   if (
@@ -581,9 +580,14 @@ export function* loadRuntimePluginCandidate(params: {
     if (hasKind(record.kind, "memory") && memorySlot === record.id) {
       state.memorySlotMatched = true;
     }
+    let addPassiveProvider = false;
     if (registrationPlan.runRuntimeCapabilityPolicy) {
       const memoryDecision = memoryDecisionFor(record.kind);
-      if (!memoryDecision.enabled && asBackend) {
+      if (
+        asBackend &&
+        (!memoryDecision.enabled ||
+          (memoryDecision.workspaceFeatures && registrationPlan.mode === "discovery"))
+      ) {
         registrationPlan = memoryBackendPlan();
         record.memoryBackend = true;
       } else if (!memoryDecision.enabled) {
@@ -595,6 +599,7 @@ export function* loadRuntimePluginCandidate(params: {
         record.memorySlotSelected = true;
       } else if (asBackend && hasKind(record.kind, "memory")) {
         record.memoryBackend = true;
+        addPassiveProvider = memoryDecision.workspaceFeatures === true;
       }
     }
     if (params.validateOnly) {
@@ -634,17 +639,25 @@ export function* loadRuntimePluginCandidate(params: {
           params.registryBuilder.registerSecurityAuditCollector(record, collector);
         }
       }
-      const api = params.registryBuilder.createApi(record, {
-        config: context.cfg,
-        pluginConfig: validatedConfig.value,
-        hookPolicy: entry?.hooks,
-        registrationMode: registrationPlan.mode,
-      });
-      return withProfile(
-        { pluginId: record.id, source: record.source },
-        `${registrationPlan.mode}:register`,
-        () => runPluginRegisterSyncInRegistry(register, api, registry, record.id),
-      );
+      const createApi = (registrationMode: typeof registrationPlan.mode) =>
+        params.registryBuilder.createApi(record, {
+          config: context.cfg,
+          pluginConfig: validatedConfig.value,
+          hookPolicy: entry?.hooks,
+          registrationMode,
+        });
+      const api = createApi(registrationPlan.mode);
+      const backendApi = addPassiveProvider ? createApi("memory-backend") : undefined;
+      const registerRole = (role: typeof api) =>
+        withProfile(
+          { pluginId: record.id, source: record.source },
+          `${role.registrationMode}:register`,
+          () => runPluginRegisterSyncInRegistry(register, role, registry, record.id),
+        );
+      registerRole(api);
+      if (backendApi) {
+        registerRole(backendApi);
+      }
     };
     if (instance) {
       traceRun(() => instance.run(registerPlugin));

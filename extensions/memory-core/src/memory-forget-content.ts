@@ -1,7 +1,7 @@
 import { sha256Hex } from "openclaw/plugin-sdk/node-crypto-runtime";
 import { parseUsageCountedSessionIdFromFileName } from "openclaw/plugin-sdk/session-key-runtime";
 import { escapeRegExp } from "openclaw/plugin-sdk/text-utility-runtime";
-import { assertSeparateSessionImports, indexSessionImportItems } from "./session-import-item.js";
+import { assertSeparateSessionImports, removeSessionImports } from "./session-import-item.js";
 
 export function referencesSession(
   value: string,
@@ -53,15 +53,19 @@ export function scrubMemoryContent(params: {
   quotations?: Quotations;
   agentId: string;
 }): { content: string; removedEntries: number; removedLines: number } {
-  const lines = params.content.split("\n");
-  const originalLength = lines.length;
+  const sourceLines = params.content.split("\n");
   if (params.source) {
-    assertSeparateSessionImports(lines, params.agentId, params.sessionIds, params.source);
+    assertSeparateSessionImports(sourceLines, params.agentId, params.sessionIds, params.source);
   }
-  const imports = indexSessionImportItems(params.content, lines);
+  const { lines, retained } = removeSessionImports(
+    params.content,
+    sourceLines,
+    (item) => item.agentId === params.agentId && params.sessionIds.has(item.sessionId),
+  );
+  const originalLength = lines.length;
   const corpusSnippets = [...params.corpusSnippets];
   let removedEntries = 0;
-  let removedLines = 0;
+  let removedLines = sourceLines.length - lines.length;
   for (let index = 0; index < lines.length; index += 1) {
     const markerKey = PROMOTION_MARKER.exec(lines[index] ?? "")?.[1]?.trim();
     if (markerKey && params.entryKeys.has(markerKey)) {
@@ -78,16 +82,9 @@ export function scrubMemoryContent(params: {
       index = start - 1;
       continue;
     }
-    const imported = imports.get(index + originalLength - lines.length);
+    const imported = retained.get(index + originalLength - lines.length);
     if (imported) {
-      if (imported.agentId === params.agentId && params.sessionIds.has(imported.sessionId)) {
-        const count = imported.lineCount;
-        lines.splice(index, count);
-        removedLines += count;
-        index--;
-      } else {
-        index += imported.lineCount - 1;
-      }
+      index += imported.lineCount - 1;
       continue;
     }
     if (

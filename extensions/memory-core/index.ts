@@ -300,14 +300,15 @@ export default definePluginEntry({
       openKeyedStore,
       runInBackgroundContext: api.lifecycle.runInBackgroundContext,
     } satisfies MemoryCoreRuntimeHost;
+    if (api.registrationMode === "memory-backend") {
+      api.registerMemoryCapability({ runtime: createLazyMemoryRuntime(host) });
+      return;
+    }
     configureMemoryCoreState(openKeyedStore);
     registerSessionBackfillGatewayMethods(api);
     registerMemoryCoreCli(api, host);
     registerStandingIntents(api);
-    if (
-      api.registrationMode !== "memory-backend" &&
-      normalizePluginsConfig(api.config.plugins).slots.memory !== api.id
-    ) {
+    if (normalizePluginsConfig(api.config.plugins).slots.memory !== api.id) {
       return;
     }
     const memoryRuntime = createLazyMemoryRuntime(host);
@@ -340,10 +341,6 @@ export default definePluginEntry({
         }
       });
     });
-    if (api.registrationMode === "memory-backend") {
-      api.registerMemoryCapability({ runtime: memoryRuntime });
-      return;
-    }
     api.registerService({
       id: "memory-core-index",
       reload: { configPrefixes: ["memory.search", "agents", "models.providers"] },

@@ -490,10 +490,21 @@ describe("standing-intent admitted operations", () => {
   );
 
   it.each(["full", "memory-backend"] as const)(
-    "fires an armed intent with Knowledge selected (%s)",
+    "fires an armed intent only on active workspace registration alongside Knowledge (%s)",
     async (mode) => {
       const existing = await seed();
       const { runner, registry } = await registerHooks(mode);
+      if (mode === "memory-backend") {
+        expect(registry.memoryBackends.map(({ pluginId }) => pluginId)).toEqual(["memory-core"]);
+        expect(registry.tools).toEqual([]);
+        expect(registry.typedHooks).toEqual([]);
+        expect(registry.services).toEqual([]);
+        expect(registry.cliRegistrars).toEqual([]);
+        expect(Object.keys(registry.gatewayHandlers)).toEqual([]);
+        expect((await promptHook(runner))?.prependContext).toBeUndefined();
+        expect(readStored(existing.id)).toMatchObject({ fire_count: 0, status: "armed" });
+        return;
+      }
       expect(registry.tools.flatMap((tool) => tool.names)).toEqual(["intent"]);
       expect(registry.services.map(({ service }) => service.id)).toEqual([
         "memory-core-standing-intents",

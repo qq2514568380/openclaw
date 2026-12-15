@@ -17,7 +17,7 @@ import {
 import { readSessionIngestionState, writeSessionIngestionState } from "./session-backfill-state.js";
 import { readSessionEvidence } from "./session-corpus-evidence.js";
 import {
-  indexSessionImportItems,
+  removeSessionImports,
   retainedSessionImportHashes,
   sessionImportBoundary,
 } from "./session-import-item.js";
@@ -547,20 +547,15 @@ export async function rewindSessionBackfillIngestionState(params: {
       }
     }
     const lines = previous.split("\n");
-    const imports = indexSessionImportItems(previous, lines);
-    const retained: string[] = [];
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!;
-      const item = imports.get(index);
-      if (item && !item.edited && outputs.delete(corpusOutput(day, line.replace(/\r$/, ""), 0))) {
-        removed++;
-        rewindHashes.add(item.hash);
-        index += item.lineCount - 1;
-      } else {
-        retained.push(line);
+    const retained = removeSessionImports(previous, lines, (item, line) => {
+      if (item.edited || !outputs.delete(corpusOutput(day, line.replace(/\r$/, ""), 0))) {
+        return false;
       }
-    }
-    const next = retained.join("\n");
+      removed++;
+      rewindHashes.add(item.hash);
+      return true;
+    });
+    const next = retained.lines.join("\n");
     for (const hash of retainedSessionImportHashes(next, params.agentId)) {
       retainedHashes.add(hash);
     }

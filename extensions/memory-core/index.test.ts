@@ -342,7 +342,7 @@ describe("memory-core plugin runtime registration", () => {
   });
 
   it.each(["full", "memory-backend"] as const)(
-    "keeps imports and intents without starting an index alongside Knowledge (%s)",
+    "keeps Knowledge workspace features separate from a passive provider (%s)",
     (registrationMode) => {
       const registerMemoryCapability = vi.fn<OpenClawPluginApi["registerMemoryCapability"]>();
       const registerGatewayMethod = vi.fn<OpenClawPluginApi["registerGatewayMethod"]>();
@@ -360,6 +360,14 @@ describe("memory-core plugin runtime registration", () => {
           registerMemoryCapability,
         }),
       );
+      if (registrationMode === "memory-backend") {
+        expect(registerMemoryCapability).toHaveBeenCalledOnce();
+        expect(registerMemoryCapability.mock.calls[0]?.[0].runtime).toBeDefined();
+        expect(registerGatewayMethod).not.toHaveBeenCalled();
+        expect(registerService).not.toHaveBeenCalled();
+        expect(registerCli).not.toHaveBeenCalled();
+        return;
+      }
       expect(registerGatewayMethod.mock.calls.map(([name]) => name).toSorted()).toEqual([
         "memory.sessionBackfill.apply",
         "memory.sessionBackfill.apply.markdown",
@@ -378,11 +386,7 @@ describe("memory-core plugin runtime registration", () => {
         "memory-core-standing-intents",
       ]);
       expect(registerCli).toHaveBeenCalledOnce();
-      if (registrationMode === "memory-backend") {
-        expect(registerMemoryCapability.mock.calls[0]?.[0].runtime).toBeDefined();
-      } else {
-        expect(registerMemoryCapability).not.toHaveBeenCalled();
-      }
+      expect(registerMemoryCapability).not.toHaveBeenCalled();
     },
   );
 

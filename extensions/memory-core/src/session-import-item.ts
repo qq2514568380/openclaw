@@ -13,6 +13,8 @@ type ImportItem = {
   sessionId: string;
   edited: boolean;
   lineCount: number;
+  boundary: boolean;
+  separator: boolean;
 };
 
 export function* retainedSessionImportHashes(content: string, agentId: string) {
@@ -129,7 +131,7 @@ function importSourceSpans(content: string) {
   return { citations, comments, ranges };
 }
 
-export function indexSessionImportItems(content: string, lines: readonly string[]) {
+function indexSessionImportItems(content: string, lines: readonly string[]) {
   const items = new Map<number, ImportItem>();
   if (!content.includes(IMPORT_PREFIX)) {
     return items;
@@ -170,7 +172,8 @@ export function indexSessionImportItems(content: string, lines: readonly string[
     }
     if (marker) {
       const edited = !range?.topLevel || end > start + 1 || range.end > nextImport;
-      if (lines[end]?.trimEnd() === sessionImportBoundary(marker[3]!)) {
+      const boundary = lines[end]?.trimEnd() === sessionImportBoundary(marker[3]!);
+      if (boundary) {
         end++;
       }
       const separator = end + 1 < lines.length && /^\r?$/u.test(lines[end]!);
@@ -179,6 +182,8 @@ export function indexSessionImportItems(content: string, lines: readonly string[
         agentId: marker[1]!,
         sessionId: marker[2]!,
         edited,
+        boundary,
+        separator,
         lineCount: end - start + (separator ? 1 : 0),
       });
       if (span && matchesCitation(marker, span.citation)) {
@@ -187,4 +192,45 @@ export function indexSessionImportItems(content: string, lines: readonly string[
     }
   }
   return items;
+}
+
+export function removeSessionImports(
+  content: string,
+  lines: string[],
+  remove: (item: ImportItem, line: string) => boolean,
+) {
+  const items = indexSessionImportItems(content, lines);
+  const retained = new Map<number, ImportItem>();
+  if (!items.size) {
+    return { lines, retained };
+  }
+  const output: string[] = [];
+  let previous: ImportItem | undefined;
+  for (let index = 0; index < lines.length;) {
+    const item = items.get(index);
+    if (!item) {
+      previous = undefined;
+      output.push(lines[index++]!);
+      continue;
+    }
+    if (remove(item, lines[index]!)) {
+      if (item.boundary && previous && !previous.boundary) {
+        output.splice(
+          output.length - Number(previous.separator),
+          0,
+          sessionImportBoundary(previous.hash),
+        );
+        previous.lineCount++;
+        previous.boundary = true;
+      }
+    } else {
+      retained.set(output.length, item);
+      for (let offset = 0; offset < item.lineCount; offset++) {
+        output.push(lines[index + offset]!);
+      }
+      previous = item;
+    }
+    index += item.lineCount;
+  }
+  return { lines: output, retained };
 }
