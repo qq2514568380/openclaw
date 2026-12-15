@@ -568,9 +568,14 @@ describe("memory forget", () => {
     },
   );
 
-  it.each(["forget", "rollback"])(
-    "protects handwritten Markdown after forgetting the last import, then %s",
-    async (operation) => {
+  it.each([
+    ["forget", ""],
+    ["rollback", ""],
+    ["forget", "  \n"],
+    ["rollback", "\t\r\n  \r\n"],
+  ])(
+    "protects handwritten Markdown after forgetting the last import, then %s (whitespace: %j)",
+    async (operation, whitespace) => {
       const options = { agentId: "main", workspaceDir: h.workspaceDir, timezone: "UTC" };
       for (const id of ["first", "last"]) {
         await seedMemoryForgetSession(id);
@@ -586,6 +591,10 @@ describe("memory forget", () => {
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, authored);
       expect((await runSessionBackfill({ ...options, apply: true })).stagedEntries).toBe(2);
+      if (whitespace) {
+        const published = await readText(file);
+        await fs.writeFile(file, published.replace("\n\n- [", `\n${whitespace}- [`));
+      }
       await forget("last");
       expect(await readText(file)).toContain("My first meeting");
       if (operation === "forget") {
@@ -595,7 +604,7 @@ describe("memory forget", () => {
           (await runSessionBackfill({ ...options, rollback: true })).rollback?.removedStagedEntries,
         ).toBe(1);
       }
-      expect(await readText(file)).toBe(authored);
+      expect(await readText(file)).toBe(whitespace + authored);
     },
   );
 

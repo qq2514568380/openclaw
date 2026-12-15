@@ -206,20 +206,20 @@ export function removeSessionImports(
   }
   const output: string[] = [];
   let previous: ImportItem | undefined;
+  let previousEnd = 0;
   for (let index = 0; index < lines.length;) {
     const item = items.get(index);
     if (!item) {
-      previous = undefined;
-      output.push(lines[index++]!);
+      const line = lines[index++]!;
+      if (!/^[ \t]*\r?$/u.test(line)) {
+        previous = undefined;
+      }
+      output.push(line);
       continue;
     }
     if (remove(item, lines[index]!)) {
       if (item.boundary && previous && !previous.boundary) {
-        output.splice(
-          output.length - Number(previous.separator),
-          0,
-          sessionImportBoundary(previous.hash),
-        );
+        output.splice(previousEnd, 0, sessionImportBoundary(previous.hash));
         previous.lineCount++;
         previous.boundary = true;
       }
@@ -229,6 +229,7 @@ export function removeSessionImports(
         output.push(lines[index + offset]!);
       }
       previous = item;
+      previousEnd = output.length - Number(item.separator);
     }
     index += item.lineCount;
   }
