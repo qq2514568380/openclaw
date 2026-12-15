@@ -27,6 +27,26 @@ const UPLOAD_PACK = [
 // In-progress initializations; source folder names, including hidden ones, never start with it.
 const INIT_PREFIX = ".openclaw-init-";
 
+/** True while the user's repository still has a branch copy published from `root`. */
+async function keepsBranchCopies(root: string): Promise<boolean> {
+  const copies = await readBranchCopies(root);
+  if (copies.size === 0) {
+    return false;
+  }
+  const sourceRoot = (
+    await runGit(root, ["config", "--get", LOCAL_WORKTREE_SOURCE_CONFIG_KEY])
+  ).stdout.replace(/\n$/u, "");
+  const listed =
+    sourceRoot && (await worktreePathExists(sourceRoot))
+      ? await runGit(sourceRoot, ["for-each-ref", "--format=%(refname)", "refs/heads/openclaw/"])
+      : { code: 0, stdout: "" };
+  if (listed.code !== 0) {
+    return true;
+  }
+  const present = new Set(listed.stdout.split("\n"));
+  return [...copies.keys()].some((branch) => present.has(`refs/heads/${branch}`));
+}
+
 function sourcesParent(env: NodeJS.ProcessEnv): string {
   return path.join(resolveStateDir(env), "worktree-sources", "local");
 }
@@ -271,7 +291,29 @@ export async function importSessionWorktreeBase(
   return operandBranch ? base.gitOperand : base.commit;
 }
 
-/** Removes backing repositories after their last worktree record and retained snapshot are gone. */
+// Session branch copies in the user's repository, each with the commit OpenClaw last published
+// there. Kept in the backing repository's own config while the copy stays.
+const BRANCH_COPY_SECTION = "openclaw-branch-copy";
+
+export const branchCopyKey = (branch: string) => `${BRANCH_COPY_SECTION}.${branch}.commit`;
+
+export async function readBranchCopies(root: string): Promise<Map<string, string>> {
+  const listed = await runGit(root, ["config", "--get-regexp", `^${BRANCH_COPY_SECTION}\\.`]);
+  return new Map(
+    listed.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [key = "", commit = ""] = line.split(" ");
+        return [key.slice(BRANCH_COPY_SECTION.length + 1, -".commit".length), commit];
+      }),
+  );
+}
+
+/**
+ * Removes backing repositories after their last worktree record and retained snapshot are gone,
+ * and the user's repository no longer has a branch copy from them.
+ */
 export async function collectUnusedLocalWorktreeSources(params: {
   env: NodeJS.ProcessEnv;
   now: number;
@@ -303,7 +345,10 @@ export async function collectUnusedLocalWorktreeSources(params: {
         continue;
       }
       await requireGit(root, ["worktree", "prune"], { signal: params.signal });
-      if ((await listGitWorktrees(root, { signal: params.signal })).length > 1) {
+      if (
+        (await listGitWorktrees(root, { signal: params.signal })).length > 1 ||
+        (await keepsBranchCopies(root))
+      ) {
         continue;
       }
       params.commitGuard();

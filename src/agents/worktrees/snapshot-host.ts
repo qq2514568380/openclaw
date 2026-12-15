@@ -11,6 +11,7 @@ import type { WorktreeGitPolicy } from "./checkout-git-config.js";
 import { removeUnusedEmptyWorktreeSource } from "./empty-source.js";
 import { WorktreePreservationError } from "./errors.js";
 import { requireGit, worktreePathExists, commandError, listGitWorktrees, runGit } from "./git.js";
+import { retireSessionWorktreeBranchCopy } from "./local-source-branch.js";
 import { hydrateCommitObjects, missingCommitObjects } from "./object-hydration.js";
 import { collectOrphanWorktreeBranches } from "./orphan-branches.js";
 import { createProvisionedSnapshotWriter } from "./provisioned-snapshot-store.js";
@@ -441,6 +442,9 @@ async function retireManagedWorktreeSnapshot(params: {
     if (failure) {
       throw new Error(`Managed branch cleanup failed for ${failure.branch}: ${failure.reason}`);
     }
+    // The backing branch may already be gone after ordinary removal. Runs outside retirement
+    // custody; it logs instead of failing.
+    void retireSessionWorktreeBranchCopy(record);
   };
   if (params.expected) {
     const { withLocalWorkspaceStore } =
