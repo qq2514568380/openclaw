@@ -59,6 +59,8 @@ export type ResolvedRepository = {
   commonDir: string;
   originUrl: string;
   fingerprint: string;
+  /** The user's repository when worktrees live in a Gateway-owned backing repository. */
+  source?: ResolvedRepository;
 };
 
 async function resolveRepositoryPathsFromRealPath(requested: string, requestedLabel: string) {
